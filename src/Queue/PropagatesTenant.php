@@ -8,6 +8,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Events\QueueContextHolder;
 use Glueful\Extensions\Tenancy\Context\CurrentContext;
 use Glueful\Extensions\Tenancy\Context\TenantContext;
+use Glueful\Extensions\Tenancy\Exceptions\TenantContextRequiredException;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 
 /**
@@ -87,12 +88,13 @@ trait PropagatesTenant
      * When a uuid is present, the tenant is loaded and RE-VALIDATED as active — a missing or
      * inactive tenant throws a clear {@see \RuntimeException} (fail fast: never silently run
      * unscoped). On success the tenant is set on the worker {@see TenantContext} AND
-     * {@see CurrentContext::set()} so the DB guard/auto-injection see it; a finally clears both,
-     * resetting the reused worker context for the next job.
+     * {@see CurrentContext::set()} so the DB guard/auto-injection see it; a finally restores both
+     * to what they were before the job (empty on a real worker, so the reused context is reset for
+     * the next job; the request's own tenant when a sync-driver job runs inline).
      *
      * When NO uuid is present the job runs system-scoped: no tenant is set (and no bypass —
      * jobs are not granted cross-tenant bypass implicitly; a job needing that uses the Tenancy
-     * facade explicitly). The finally still clears state so nothing leaks onto the next job.
+     * facade explicitly). The finally still restores the prior state, so nothing leaks onto the next job.
      *
      * @template T
      * @param callable():T $work
@@ -114,15 +116,38 @@ trait PropagatesTenant
 
         $tenantContext = new TenantContext($workerCtx);
 
+        // Restore, don't clear: on a real worker the prior state is empty, so this is the old
+        // reset; when a sync-driver job runs inline inside a request (pinned by a bound API key,
+        // or with a resolved tenant), that request keeps its tenant after the job returns.
+        $previousTenant = $tenantContext->currentTenant();
+        $previousBypass = $tenantContext->bypassMode();
+        $previousCurrent = CurrentContext::get();
+        $restore = static function () use ($tenantContext, $previousTenant, $previousBypass, $previousCurrent): void {
+            if ($previousTenant !== null) {
+                $tenantContext->setTenant($previousTenant);
+            } else {
+                $tenantContext->clear();
+            }
+            $tenantContext->setBypass($previousBypass);
+            CurrentContext::set($previousCurrent);
+        };
+
         if ($uuid === null) {
-            // System-scoped: run with no tenant. Clear in finally to reset the reused context.
+            // System-scoped: run with no tenant of its own (a pinned request keeps its pin).
             CurrentContext::set($workerCtx);
             try {
                 return $work();
             } finally {
-                $tenantContext->clear();
-                CurrentContext::clear();
+                $restore();
             }
+        }
+
+        // A request pinned to one tenant never runs work as another, inline jobs included.
+        if ($tenantContext->isPinned() && $previousTenant?->uuid !== $uuid) {
+            throw new TenantContextRequiredException(sprintf(
+                'PropagatesTenant: this request is pinned to another tenant; refusing to run a job for "%s" inline.',
+                $uuid
+            ));
         }
 
         $tenant = Tenant::query($workerCtx)->where('uuid', $uuid)->first();
@@ -139,8 +164,7 @@ trait PropagatesTenant
         try {
             return $work();
         } finally {
-            $tenantContext->clear();
-            CurrentContext::clear();
+            $restore();
         }
     }
 }

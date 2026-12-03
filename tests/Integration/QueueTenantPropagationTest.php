@@ -9,6 +9,7 @@ use Glueful\Events\QueueContextHolder;
 use Glueful\Extensions\Tenancy\Bypass\Tenancy;
 use Glueful\Extensions\Tenancy\Context\CurrentContext;
 use Glueful\Extensions\Tenancy\Context\TenantContext;
+use Glueful\Extensions\Tenancy\Exceptions\TenantContextRequiredException;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 use Glueful\Extensions\Tenancy\Queue\PropagatesTenant;
 use Glueful\Extensions\Tenancy\Tests\Support\TenancyTestCase;
@@ -228,5 +229,64 @@ final class QueueTenantPropagationTest extends TenancyTestCase
         $this->assertTrue($job->ran);
         $this->assertNull((new TenantContext($workerCtx))->currentTenant());
         $this->assertNull(CurrentContext::get());
+    }
+    public function test_inline_job_in_a_pinned_request_keeps_the_pin(): void
+    {
+        $ctx = $this->appContext();
+        $a = $this->makeActiveTenant('acme');
+        $tenantContext = new TenantContext($ctx);
+        $tenantContext->pin($a, 'api_key');
+        CurrentContext::set($ctx);
+        // Sync driver: the job runs inline on the request's own context.
+        QueueContextHolder::setContext($ctx);
+
+        $job = new RecordingTenantJob(['x' => 1], $ctx);
+        $job->handle();
+
+        $this->assertTrue($job->ran);
+        $this->assertSame($a->uuid, $job->seenTenantUuid);
+        // The request is still pinned to A after the job returns.
+        $this->assertSame($a->uuid, $tenantContext->currentTenantUuid());
+        $this->assertSame('api_key', $tenantContext->pinnedBy());
+        $this->assertSame($ctx, CurrentContext::get());
+    }
+
+    public function test_inline_job_in_a_request_keeps_its_resolved_tenant(): void
+    {
+        $ctx = $this->appContext();
+        $a = $this->makeActiveTenant('acme');
+        $tenantContext = new TenantContext($ctx);
+        $tenantContext->setTenant($a);
+        CurrentContext::set($ctx);
+        QueueContextHolder::setContext($ctx);
+
+        $job = new RecordingTenantJob([], $ctx);
+        $job->handle();
+
+        $this->assertSame($a->uuid, $tenantContext->currentTenantUuid());
+    }
+
+    public function test_inline_job_for_another_tenant_is_refused_in_a_pinned_request(): void
+    {
+        $ctx = $this->appContext();
+        $a = $this->makeActiveTenant('acme');
+        $b = $this->makeActiveTenant('globex');
+        $tenantContext = new TenantContext($ctx);
+        $tenantContext->pin($a, 'api_key');
+        CurrentContext::set($ctx);
+        QueueContextHolder::setContext($ctx);
+
+        $job = new RecordingTenantJob([], $ctx);
+        $job->setPayloadForTest(['data' => [], 'tenant_uuid' => $b->uuid]);
+
+        try {
+            $job->handle();
+            $this->fail('A pinned request must not run a job as another tenant');
+        } catch (TenantContextRequiredException) {
+        }
+
+        $this->assertFalse($job->ran);
+        $this->assertSame($a->uuid, $tenantContext->currentTenantUuid());
+        $this->assertSame('api_key', $tenantContext->pinnedBy());
     }
 }

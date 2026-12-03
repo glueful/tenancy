@@ -55,7 +55,7 @@
             "name": "Tenancy",
             "displayName": "Tenancy",
             "description": "Shared-database, row-level multi-tenancy for Glueful.",
-            "version": "2.3.0",
+            "version": "2.3.1",
             "categories": [
                 "multi-tenancy",
                 "security"
