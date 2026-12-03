@@ -126,7 +126,9 @@ final class ContractTenantAdministration implements TenantAdministration
     public function deleteTenant(ApplicationContext $c, string $tenantUuid): void
     {
         db($c)->transaction(function () use ($c, $tenantUuid): void {
-            $this->assertNotFinalWorkspace($c, $tenantUuid);
+            if ((bool) config($c, 'tenancy.tenants.protect_final_workspace', true)) {
+                $this->assertNotFinalWorkspace($c, $tenantUuid);
+            }
             $prior = $this->lockTenantStatus($c, $tenantUuid);
             if (!in_array($prior, ['active', 'suspended'], true)) {
                 throw new TenantLifecycleException('deleteTenant requires an active or suspended tenant.');

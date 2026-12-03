@@ -6,6 +6,13 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+- **`tenancy.tenants.protect_final_workspace`** (env `TENANCY_PROTECT_FINAL_WORKSPACE`, default
+  `true`). `deleteTenant()` refuses to delete the last workspace on the install
+  (`FinalWorkspaceException`). That rule suits installs that always need a workspace; where
+  tenants are customers that come and go, set it to `false` so the last one can be closed like any
+  other. No behaviour change by default.
+
 ## [2.3.1] - 2026-12-03
 
 ### Fixed
