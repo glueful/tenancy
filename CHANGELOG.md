@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-03
+
 > **Requires `glueful/framework` ^1.97.0** (`Glueful\Bindings`, bound API keys and webhooks). On an
 > older framework the control-plane provider fails to load.
 
