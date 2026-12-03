@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Glueful\Extensions\Tenancy;
 
+use Glueful\Bindings\Contracts\BindingProvider;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Bootstrap\RequestLifecycle;
 use Psr\Container\ContainerInterface;
 use Glueful\Extensions\Contracts\Tenancy\TenantAdministration;
 use Glueful\Extensions\Contracts\Tenancy\TenantContextRunner;
@@ -12,12 +14,14 @@ use Glueful\Extensions\Contracts\Tenancy\TenantDomainAdministration;
 use Glueful\Extensions\Contracts\Tenancy\TenantProvisioner;
 use Glueful\Extensions\Contracts\Tenancy\TenantProvisioningRunner;
 use Glueful\Extensions\ServiceProvider;
+use Glueful\Extensions\Tenancy\Bindings\TenancyBindingProvider;
 use Glueful\Extensions\Tenancy\Bridge\ContractTenantAdministration;
 use Glueful\Extensions\Tenancy\Bridge\ContractTenantDomainAdministration;
 use Glueful\Extensions\Tenancy\Bridge\ContractTenantProvisioner;
 use Glueful\Extensions\Tenancy\Bridge\ContractTenantProvisioningRunner;
 use Glueful\Extensions\Tenancy\Bridge\ContractTenantRunner;
 use Glueful\Extensions\Tenancy\Cooldown\ReleasedHostRepository;
+use Glueful\Extensions\Tenancy\Credentials\TenantCredentials;
 use Glueful\Extensions\Tenancy\Membership\AdvisoryMembershipRoleLock;
 use Glueful\Extensions\Tenancy\Membership\ConfigRoleAuthority;
 use Glueful\Extensions\Tenancy\Membership\MembershipRoleAuthority;
@@ -69,6 +73,18 @@ final class TenancyControlPlaneProvider extends ServiceProvider
                 'shared' => true,
                 'autowire' => true,
             ],
+            // Owns the `tenant` binding type (tenant-bound API keys / webhook subscriptions).
+            // Registered here so it stays registered when enforcement is off; it only enforces
+            // once the enforcement provider has booted (EnforcementState).
+            TenancyBindingProvider::class => [
+                'factory' => [self::class, 'makeBindingProvider'],
+                'shared' => true,
+                'tags' => [BindingProvider::CONTAINER_TAG],
+            ],
+            TenantCredentials::class => [
+                'class' => TenantCredentials::class,
+                'shared' => true,
+            ],
         ];
     }
 
@@ -94,8 +110,19 @@ final class TenancyControlPlaneProvider extends ServiceProvider
         return new ConfigRoleAuthority();
     }
 
+    /**
+     * No constructor collaborators: the provider resolves TenantAccess lazily from the container
+     * (it is registered by the enforcement provider, which may not be loaded).
+     */
+    public static function makeBindingProvider(ContainerInterface $container): TenancyBindingProvider
+    {
+        return new TenancyBindingProvider();
+    }
+
     public function boot(ApplicationContext $context): void
     {
+        $this->registerRequestCleanup($context);
+
         // Migrations are declared by the composer manifest (extra.glueful.migrations):
         // core mode at the 'platform' priority (-50, byte-identical to the old DEFAULT - 50) —
         // control-plane tables provision with every install. Generic extensions:enable refuses
@@ -106,5 +133,27 @@ final class TenancyControlPlaneProvider extends ServiceProvider
             'Glueful\\Extensions\\Tenancy\\Console',
             __DIR__ . '/Console'
         );
+    }
+
+    /**
+     * Release tenancy request state at both request boundaries ({@see RequestLifecycle}), here in
+     * the always-on provider so it runs whether or not enforcement is loaded. Authentication can
+     * pin a tenant on routes with no tenant middleware, so cleanup can't depend on that
+     * middleware.
+     */
+    private function registerRequestCleanup(ApplicationContext $context): void
+    {
+        if (!$context->hasContainer()) {
+            return;
+        }
+        $container = $context->getContainer();
+        if (!$container->has(RequestLifecycle::class) || !$container->has(TenancyBindingProvider::class)) {
+            return;
+        }
+        $lifecycle = $container->get(RequestLifecycle::class);
+        $provider = $container->get(TenancyBindingProvider::class);
+        if ($lifecycle instanceof RequestLifecycle && $provider instanceof TenancyBindingProvider) {
+            $provider->registerRequestCleanup($lifecycle);
+        }
     }
 }

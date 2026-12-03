@@ -29,6 +29,8 @@ abstract class TenancyTestCase extends TestCase
 {
     private ApplicationContext $context;
     private Connection $connection;
+    /** @var \ArrayObject<string, mixed> extra container services, see bindService() */
+    private \ArrayObject $services;
 
     protected function setUp(): void
     {
@@ -47,8 +49,10 @@ abstract class TenancyTestCase extends TestCase
         (new CreateReleasedHostsTable())->up($schema);
 
         $connection = $this->connection;
-        $container = new class ($connection) implements ContainerInterface {
-            public function __construct(private Connection $connection)
+        $this->services = new \ArrayObject();
+        $container = new class ($connection, $this->services) implements ContainerInterface {
+            /** @param \ArrayObject<string, mixed> $services */
+            public function __construct(private Connection $connection, private \ArrayObject $services)
             {
             }
 
@@ -60,12 +64,15 @@ abstract class TenancyTestCase extends TestCase
                 if ($id === 'database' || $id === Connection::class) {
                     return $this->connection;
                 }
+                if ($this->services->offsetExists($id)) {
+                    return $this->services[$id];
+                }
                 throw new \RuntimeException("Unknown service: {$id}");
             }
 
             public function has(string $id): bool
             {
-                return $id === 'database' || $id === Connection::class;
+                return $id === 'database' || $id === Connection::class || $this->services->offsetExists($id);
             }
         };
 
@@ -80,6 +87,15 @@ abstract class TenancyTestCase extends TestCase
     protected function appContext(): ApplicationContext
     {
         return $this->context;
+    }
+
+    /**
+     * Expose an extra service through the harness container (e.g. a BindingRegistry, the
+     * EnforcementState, a RequestLifecycle).
+     */
+    protected function bindService(string $id, mixed $service): void
+    {
+        $this->services[$id] = $service;
     }
 
     /**

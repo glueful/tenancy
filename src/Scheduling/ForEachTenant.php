@@ -7,6 +7,7 @@ namespace Glueful\Extensions\Tenancy\Scheduling;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Extensions\Tenancy\Context\CurrentContext;
 use Glueful\Extensions\Tenancy\Context\TenantContext;
+use Glueful\Extensions\Tenancy\Exceptions\TenantContextRequiredException;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 
 /**
@@ -38,6 +39,12 @@ final class ForEachTenant
      */
     public static function run(ApplicationContext $context, callable $work): ForEachTenantResult
     {
+        if (TenantContext::pinnedByIn($context) !== null) {
+            throw new TenantContextRequiredException(
+                'This request is pinned to its tenant; it cannot iterate tenants.'
+            );
+        }
+
         $tenants = Tenant::query($context)->where('status', 'active')->get();
 
         $tenantContext = new TenantContext($context);

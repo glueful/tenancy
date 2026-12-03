@@ -95,4 +95,37 @@ final class ResolverFactory
 
         return $class !== null ? new $class() : null;
     }
+
+    /**
+     * Every selector name this application recognizes: the configured chain plus every
+     * configured profile's resolvers (plus `$profile`'s, when given), de-duplicated in order.
+     * Unknown names are dropped.
+     *
+     * @return list<string>
+     */
+    public static function selectorNames(ApplicationContext $context, ?ResolutionProfile $profile = null): array
+    {
+        $names = (array) config($context, 'tenancy.resolvers', self::DEFAULT_ORDER);
+
+        $profiles = config($context, 'tenancy.profiles', []);
+        if (is_array($profiles)) {
+            foreach ($profiles as $spec) {
+                if (is_array($spec) && is_array($spec['resolvers'] ?? null)) {
+                    $names = array_merge($names, $spec['resolvers']);
+                }
+            }
+        }
+        if ($profile !== null) {
+            $names = array_merge($names, $profile->resolvers);
+        }
+
+        $known = [];
+        foreach ($names as $name) {
+            if (is_string($name) && isset(self::MAP[$name]) && !in_array($name, $known, true)) {
+                $known[] = $name;
+            }
+        }
+
+        return $known;
+    }
 }

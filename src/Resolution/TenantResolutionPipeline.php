@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Glueful\Extensions\Tenancy\Resolution;
 
+use Glueful\Bindings\Exceptions\BindingConflictException;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Extensions\Tenancy\Authorization\TenantAccess;
 use Glueful\Extensions\Tenancy\Context\TenantContext;
 use Glueful\Extensions\Tenancy\Exceptions\TenantAccessDeniedException;
+use Glueful\Extensions\Tenancy\Exceptions\TenantContextRequiredException;
 use Glueful\Extensions\Tenancy\Exceptions\TenantNotFoundException;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 use Glueful\Extensions\Tenancy\Models\TenantMembership;
@@ -25,6 +27,12 @@ use Symfony\Component\HttpFoundation\Request;
  *     ({@see TenantAccessDeniedException});
  *   - a bypass-holding principal is marked 'forAnyTenant' and skips membership;
  *   - unauthenticated tenant selection fails closed by default.
+ *
+ * A request PINNED at authentication (a tenant-bound API key) takes none of those paths: its
+ * tenant is already validated and set. The pipeline only re-checks that every selector names the
+ * pinned tenant (else a 403 {@see BindingConflictException}), keeps the pin when no selector is
+ * present (even on required routes), and never sets a bypass mode — not even for a
+ * bypass-holding user, and not on membership-waiving profiles.
  */
 final class TenantResolutionPipeline
 {
@@ -39,6 +47,7 @@ final class TenantResolutionPipeline
      *
      * @throws TenantNotFoundException     no candidate (when required) | unknown | inactive tenant
      * @throws TenantAccessDeniedException authenticated non-member without bypass
+     * @throws BindingConflictException    pinned request whose selector names another tenant
      */
     public function resolve(
         Request $request,
@@ -47,6 +56,11 @@ final class TenantResolutionPipeline
         ?ResolutionProfile $profile = null
     ): void {
         $tc = new TenantContext($context);
+
+        if ($tc->isPinned()) {
+            $this->confirmPin($request, $context, $tc, $profile);
+            return;
+        }
 
         $candidate = $profile === null
             ? $this->chain->resolve($request, $context)
@@ -111,6 +125,35 @@ final class TenantResolutionPipeline
         }
 
         $tc->setTenant($tenant);
+    }
+
+    /**
+     * A pinned request: the route's own candidate and every other selector must name the pinned
+     * tenant (or be absent). Nothing is re-resolved and no bypass is ever set.
+     *
+     * @throws BindingConflictException       a selector names a different tenant
+     * @throws TenantContextRequiredException the pin marker is set without a tenant (fail closed)
+     */
+    private function confirmPin(
+        Request $request,
+        ApplicationContext $context,
+        TenantContext $tc,
+        ?ResolutionProfile $profile
+    ): void {
+        $tenant = $tc->currentTenant();
+        if ($tenant === null) {
+            throw new TenantContextRequiredException('The request is pinned but has no tenant');
+        }
+
+        $candidate = $profile === null
+            ? $this->chain->resolve($request, $context)
+            : ResolverFactory::chainForNames($profile->resolvers)->resolve($request, $context);
+        if ($candidate !== null && !TenantSelectors::names($tenant, $candidate)) {
+            throw new BindingConflictException(TenantSelectors::CONFLICT_MESSAGE);
+        }
+        TenantSelectors::assertAgree($request, $context, $tenant, $profile);
+
+        $tc->setBypass(null);
     }
 
     private function profileCandidate(

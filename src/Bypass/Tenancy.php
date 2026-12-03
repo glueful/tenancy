@@ -9,6 +9,7 @@ use Glueful\Extensions\Tenancy\Authorization\TenantAccess;
 use Glueful\Extensions\Tenancy\Context\CurrentContext;
 use Glueful\Extensions\Tenancy\Context\TenantContext;
 use Glueful\Extensions\Tenancy\Exceptions\TenantAccessDeniedException;
+use Glueful\Extensions\Tenancy\Exceptions\TenantContextRequiredException;
 use Glueful\Extensions\Tenancy\Exceptions\TenantNotFoundException;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 use Glueful\Extensions\Tenancy\Query\TenantTableRegistry;
@@ -26,6 +27,12 @@ use Glueful\Extensions\Tenancy\Query\TenantTableRegistry;
  *
  * The current context must be set first — by the `tenant` middleware on a request, or by a CLI
  * / job harness — otherwise these throw a clear {@see \RuntimeException}.
+ *
+ * In a request PINNED to its tenant (a tenant-bound API key, see
+ * {@see TenantContext::isPinned()}) nothing here may leave that tenant: `runAsSystem()` and
+ * `forAnyTenant()` throw {@see TenantContextRequiredException} (even for a bypass-holding user),
+ * and `runAsTenant()` is allowed only for the pinned tenant itself (a harmless no-op switch) —
+ * any other tenant throws.
  */
 final class Tenancy
 {
@@ -44,6 +51,13 @@ final class Tenancy
         $ctx = self::requireContext();
         $resolved = $tenant instanceof Tenant ? $tenant : self::resolveTenant($ctx, $tenant);
 
+        $pinned = self::pinnedTenantUuid($ctx);
+        if ($pinned !== false && $pinned !== $resolved->uuid) {
+            throw new TenantContextRequiredException(
+                'This request is pinned to its tenant; it cannot act as another tenant.'
+            );
+        }
+
         return self::withState(
             $ctx,
             tenant: $resolved,
@@ -59,8 +73,11 @@ final class Tenancy
      */
     public static function runAsSystem(callable $fn): mixed
     {
+        $ctx = self::requireContext();
+        self::refuseWhenPinned($ctx, 'This request is pinned to its tenant; it cannot run as system.');
+
         return self::withState(
-            self::requireContext(),
+            $ctx,
             tenant: null,
             bypass: 'system',
             fn: $fn,
@@ -83,6 +100,9 @@ final class Tenancy
         ?TenantAccess $access = null,
     ): mixed {
         $ctx = self::requireContext();
+        // Checked before (and regardless of) the permission: a bypass-holding user's pinned
+        // request may never read across tenants.
+        self::refuseWhenPinned($ctx, 'This request is pinned to its tenant; it cannot read across tenants.');
 
         if ($requirePermission) {
             $access ??= self::resolveAccess($ctx);
@@ -132,6 +152,27 @@ final class Tenancy
         } finally {
             $ctx->setRequestState(self::KEY_TENANT, $priorTenant);
             $ctx->setRequestState(self::KEY_BYPASS, $priorBypass);
+        }
+    }
+
+    /**
+     * The uuid of the tenant the context's request is pinned to; null when pinned without a
+     * tenant (fail closed: nothing matches); false when the request is not pinned.
+     */
+    private static function pinnedTenantUuid(ApplicationContext $ctx): string|null|false
+    {
+        $tc = new TenantContext($ctx);
+
+        return $tc->isPinned() ? $tc->currentTenantUuid() : false;
+    }
+
+    /**
+     * @throws TenantContextRequiredException when the context's request is pinned
+     */
+    private static function refuseWhenPinned(ApplicationContext $ctx, string $message): void
+    {
+        if (TenantContext::pinnedByIn($ctx) !== null) {
+            throw new TenantContextRequiredException($message);
         }
     }
 

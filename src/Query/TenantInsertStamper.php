@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Extensions\Tenancy\Query;
 
 use Glueful\Extensions\Tenancy\Context\CurrentContext;
+use Glueful\Extensions\Tenancy\Context\TenantContext;
 use Glueful\Extensions\Tenancy\Exceptions\TenantScopeViolationException;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 
@@ -36,8 +37,9 @@ final class TenantInsertStamper
                 return $data;
             }
 
-            // Explicit bypass (runAsSystem / forAnyTenant): unscoped write is intentional.
-            if ($ctx->getRequestState('tenancy.bypass') !== null) {
+            // Explicit bypass (runAsSystem / forAnyTenant): unscoped write is intentional. Never
+            // honored in a request pinned to its tenant (a tenant-bound API key).
+            if (TenantContext::bypassActiveIn($ctx)) {
                 return $data;
             }
 

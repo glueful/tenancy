@@ -424,6 +424,52 @@ $result = ForEachTenant::run($context, function (Tenant $tenant): void {
 One tenant failure does not abort the remaining tenants. Inspect `$result->failed` and
 `$result->errors` after the run to decide whether the scheduler job should alert or retry.
 
+## Tenant-bound API keys and webhooks
+
+The framework lets an API key or a webhook subscription carry a **binding** (`Glueful\Bindings`).
+Tenancy owns the binding type `tenant` through `TenancyBindingProvider`, which the control-plane
+provider registers under the `bindings.providers` tag.
+
+- **A tenant-bound API key acts as its user only inside its tenant.** It is checked during
+  authentication, before any route middleware runs. The tenant must be active. The user must be
+  an active member; a bypass-holding user may skip this one check, but nothing else. Every
+  tenant selector on the request (header, JWT claim, domain/subdomain, path, query) must name
+  the same tenant or be absent. A failed tenant or membership check gives the same 401 as an
+  invalid key. A selector that names another tenant gives a 403 "Conflicting tenant selectors".
+- **The request is pinned** (`tenancy.pinned_by = api_key`). It never enters bypass mode, so
+  `Tenancy::forAnyTenant()`, `Tenancy::runAsSystem()`, `withoutTenantScope()` and
+  `ForEachTenant::run()` throw `TenantContextRequiredException`. `Tenancy::runAsTenant()` is
+  allowed for the pinned tenant only. The pin holds on every route kind: routes with no tenant
+  middleware, `soft`, `optional`/central routes, and profiles with `require_membership: false`.
+  The `tenant` middleware's own clear leaves it in place. Tenancy releases it at the start and
+  end of every request through `RequestLifecycle`.
+- **A tenant-bound webhook subscription** receives only events raised while its tenant is the
+  current tenant, in a request or in a job restored by `PropagatesTenant`. Unbound subscriptions
+  still receive every tenant's events.
+- **Removing a member stops their keys** for that tenant on the next request.
+- **Enforcement readiness.** Bindings work only once `TenancyServiceProvider` has booted its
+  enforcement hooks. Without it, every tenant-bound key is refused, and no tenant-bound key or
+  subscription can be created.
+
+Issue them with `TenantCredentials` (a tenant-owned service, registered by the control plane). Put
+your own authorization in front of it, for example a business-owner role:
+
+```php
+use Glueful\Extensions\Tenancy\Credentials\TenantCredentials;
+
+$credentials = container($context)->get(TenantCredentials::class);
+
+// Tenant must be active; the user must be an active member. Returns the plaintext once.
+['plain' => $plain, 'key' => $key] = $credentials->issueApiKey(
+    $context, $tenantUuid, $userUuid, 'POS terminal', scopes: ['orders.*']
+);
+
+$subscription = $credentials->subscribeWebhook($context, $tenantUuid, 'https://shop.example/hooks', ['order.*']);
+```
+
+A binding never changes. Rotating a key keeps its tenant. To move a subscription to another
+tenant, create a new one and deactivate the old one.
+
 ## Console commands
 
 ```bash

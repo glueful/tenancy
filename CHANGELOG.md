@@ -6,6 +6,53 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-03
+
+> **Requires `glueful/framework` ^1.97.0** (`Glueful\Bindings`, bound API keys and webhooks). On an
+> older framework the control-plane provider fails to load.
+
+### Added
+- **Tenant-bound API keys and webhook subscriptions.** `TenancyBindingProvider` owns the
+  framework binding type `tenant`. The always-on control plane registers it, tagged
+  `bindings.providers`.
+  - It enforces only once `TenancyServiceProvider` has booted its hooks without error. The new
+    `Enforcement\EnforcementState` service records this. Until then, every tenant-bound key is
+    refused, and no tenant-bound key or subscription can be created.
+  - `enforce()` pins the request to the key's tenant during authentication, and writes nothing
+    until every check passes:
+    - the tenant must be active;
+    - the key's user must be an active member (a bypass holder skips only this check);
+    - every selector on the request must name the same tenant.
+    A failed tenant or membership check gives the generic 401. A conflicting selector gives a 403
+    "Conflicting tenant selectors".
+  - `current()` reports `Binding('tenant', uuid)` whenever a tenant context is set, so webhooks
+    raised in a tenant reach only that tenant's subscriptions and unbound ones.
+- **Pinned requests** (`tenancy.pinned_by = api_key`) can't leave their tenant:
+  - The pipeline never sets bypass for them.
+  - Any bypass mode written into the request is ignored by the scope, table hook, query guard
+    and insert stamper.
+  - `Tenancy::forAnyTenant()` / `runAsSystem()`, the `withoutTenantScope()` / `forAnyTenant()`
+    builder macros, and `ForEachTenant::run()` throw the new `TenantContextRequiredException`
+    (a `MissingTenantContextException`). `Tenancy::runAsTenant()` is allowed for the pinned
+    tenant only.
+  - A selector that names another tenant is a 403 on every route kind; `soft` routes no longer
+    clear and continue.
+  - `TenantMiddleware`'s clears leave the pin in place.
+- Request-boundary cleanup: the control plane releases tenancy state through
+  `RequestLifecycle::onBeginRequest()` and `onEndRequest()`.
+- `Credentials\TenantCredentials::issueApiKey()` / `subscribeWebhook()` validate the tenant (and,
+  for keys, the membership), then create the credential bound to the tenant. This is a
+  tenancy-owned service, so the contracts package's `TenantAdministration` is unchanged.
+- `TenantContext::pin()` / `isPinned()` / `pinnedBy()` / `clearUnlessPinned()` / `release()`,
+  `TenantSelectors`, and `ResolverFactory::selectorNames()`.
+
+### Upgrade Notes
+- **Existing unbound webhook subscriptions keep receiving every tenant's events**, as before.
+  Platforms onboarding tenants should review them. Move any subscription that belongs to one
+  tenant onto a new tenant-bound subscription (`TenantCredentials::subscribeWebhook()`), then
+  deactivate the old one.
+- Existing API keys are unbound and behave exactly as before.
+
 ## [2.2.0] - 2026-12-03
 
 ### Changed
