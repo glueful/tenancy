@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Extensions\Tenancy\Bridge;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Database\Query\RowLock;
 use Glueful\Extensions\Contracts\Tenancy\TenantAdministration;
 use Glueful\Events\EventService;
 use Glueful\Events\Contracts\BaseEvent;
@@ -369,9 +370,7 @@ final class ContractTenantAdministration implements TenantAdministration
     {
         $sql = 'SELECT uuid,status,deleted_at,deleted_from_status,purge_after '
             . 'FROM tenants WHERE uuid=?';
-        if (db($c)->getDriverName() !== 'sqlite') {
-            $sql .= ' FOR UPDATE';
-        }
+        $sql .= RowLock::clause(db($c)->getDriverName(), RowLock::UPDATE);
         $stmt = db($c)->getPDO()->prepare($sql);
         $stmt->execute([$tenantUuid]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -383,9 +382,7 @@ final class ContractTenantAdministration implements TenantAdministration
     {
         $sql = "SELECT uuid FROM tenants WHERE status IN ('provisioning','active','suspended') "
             . 'AND deleted_at IS NULL ORDER BY uuid';
-        if (db($c)->getDriverName() !== 'sqlite') {
-            $sql .= ' FOR UPDATE';
-        }
+        $sql .= RowLock::clause(db($c)->getDriverName(), RowLock::UPDATE);
         $rows = db($c)->getPDO()->query($sql)->fetchAll(\PDO::FETCH_COLUMN);
         if (count($rows) <= 1 && in_array($tenantUuid, $rows, true)) {
             throw new FinalWorkspaceException('Cannot delete the final workspace.');
@@ -489,9 +486,7 @@ final class ContractTenantAdministration implements TenantAdministration
     ): void {
         $sql = "SELECT user_uuid FROM tenant_memberships WHERE tenant_uuid=? "
             . "AND role='owner' AND status='active'";
-        if (db($c)->getDriverName() !== 'sqlite') {
-            $sql .= ' FOR UPDATE';
-        }
+        $sql .= RowLock::clause(db($c)->getDriverName(), RowLock::UPDATE);
         $statement = db($c)->getPDO()->prepare($sql);
         $statement->execute([$tenantUuid]);
         $owners = $statement->fetchAll(\PDO::FETCH_COLUMN);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Extensions\Tenancy\Bridge;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Database\Query\RowLock;
 use Glueful\Events\EventService;
 use Glueful\Events\Contracts\BaseEvent;
 use Glueful\Extensions\Contracts\Tenancy\DomainReverificationResult;
@@ -132,7 +133,8 @@ final class ContractTenantDomainAdministration implements TenantDomainAdministra
 
             $stmt = db($c)->getPDO()->prepare(
                 'SELECT tenant_uuid, host, verification_token, verification_status, last_checked_at, '
-                . 'consecutive_failures FROM tenant_domains WHERE uuid = ? FOR UPDATE'
+                . 'consecutive_failures FROM tenant_domains WHERE uuid = ?'
+                . RowLock::clause(db($c)->getDriverName(), RowLock::UPDATE)
             );
             $stmt->execute([$domainUuid]);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);

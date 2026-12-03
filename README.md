@@ -107,7 +107,7 @@ the config allow-list as a safe default. Membership assignment and role changes 
 transaction while holding canonical per-tenant role advisory locks; concurrent conflicts surface as
 `MembershipRoleConflictException` rather than proceeding with an unprotected role.
 
-**Framework requirement:** `glueful/framework ^1.67.0`. The extension relies on the chainable
+**Framework requirement:** `glueful/framework ^1.95.0` (for its `RowLock` locking-read clause). The extension also relies on the chainable
 `Connection::addTableHook()` / `QueryExecutor::addQueryInterceptor()` seams (so tenancy hooks compose
 with host interceptors instead of replacing them) and the `Connection::class` container binding. Earlier
 framework versions are not supported.
