@@ -67,6 +67,25 @@ final class TenantLifecycleTest extends TenancyTestCase
         $this->admin->deleteTenant($this->appContext(), $target);
     }
 
+    public function testFinalWorkspaceCanBeDeletedWhenProtectionIsOff(): void
+    {
+        $target = $this->active('final');
+        $this->appContext()->overrideConfig('tenancy.tenants.protect_final_workspace', false);
+
+        $this->admin->deleteTenant($this->appContext(), $target);
+
+        $lifecycle = $this->admin->getTenantLifecycle($this->appContext(), $target);
+        $this->assertSame('deleted', $lifecycle['status'] ?? null);
+        $this->assertSame('active', $lifecycle['deleted_from_status'] ?? null);
+    }
+
+    public function testFinalWorkspaceProtectionIsOnByDefault(): void
+    {
+        $defaults = require __DIR__ . '/../config/tenancy.php';
+
+        $this->assertTrue($defaults['tenants']['protect_final_workspace']);
+    }
+
     public function testFinalPurgeHardDeletesTenantAndTombstonesHost(): void
     {
         $this->active('keep');

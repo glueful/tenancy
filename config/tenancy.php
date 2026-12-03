@@ -58,5 +58,9 @@ return [
     'tenants' => [
         'trash_retention_days' => (int) env('TENANCY_TRASH_RETENTION_DAYS', 30),
         'auto_purge_enabled' => (bool) env('TENANCY_AUTO_PURGE_ENABLED', false),
+        // Refuse to delete the last workspace on the install (FinalWorkspaceException). Keep it on
+        // when the install itself needs a workspace; turn it off when tenants are customers that
+        // come and go, so the last one can be closed like any other.
+        'protect_final_workspace' => (bool) env('TENANCY_PROTECT_FINAL_WORKSPACE', true),
     ],
 ];
