@@ -6,6 +6,17 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-03
+
+### Fixed
+- **A sync-driver job no longer wipes the request's tenant.** `PropagatesTenant` cleared the tenant
+  and `CurrentContext` when its job finished. When a job ran inline (sync queue driver) inside a
+  request, that cleared the request's own tenant, and in a request pinned by a bound API key, later
+  scoped reads then failed with `MissingTenantContextException`. The trait now restores the state it
+  found (on a real worker that is still empty, so nothing carries over to the next job). An inline
+  job for a different tenant inside a pinned request is refused with
+  `TenantContextRequiredException`, as `runAsTenant()` already is.
+
 ## [2.3.0] - 2026-12-03
 
 > **Requires `glueful/framework` ^1.97.0** (`Glueful\Bindings`, bound API keys and webhooks). On an
