@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-03
+
 ### Changed
 - **Locking reads use the framework's `RowLock`.** Requires `glueful/framework` ^1.95.0. The
   tenant-lifecycle, final-workspace, final-owner and domain re-verification reads append
