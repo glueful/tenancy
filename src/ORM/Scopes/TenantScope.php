@@ -7,7 +7,9 @@ namespace Glueful\Extensions\Tenancy\ORM\Scopes;
 use Glueful\Database\ORM\Builder;
 use Glueful\Database\ORM\Contracts\ExtendsBuilder;
 use Glueful\Database\ORM\Contracts\Scope;
+use Glueful\Extensions\Tenancy\Context\TenantContext;
 use Glueful\Extensions\Tenancy\Exceptions\MissingTenantContextException;
+use Glueful\Extensions\Tenancy\Exceptions\TenantContextRequiredException;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 
 /**
@@ -33,6 +35,9 @@ use Glueful\Extensions\Tenancy\Models\Tenant;
  *
  * It also extends the builder with the noisy bypass macros `withoutTenantScope()` and
  * `forAnyTenant()`, each of which removes THIS scope so the query runs unscoped.
+ *
+ * In a request PINNED to its tenant (a tenant-bound API key) a bypass mode is never honored, and
+ * both macros throw {@see TenantContextRequiredException}: the pinned tenant can't be left.
  */
 final class TenantScope implements Scope, ExtendsBuilder
 {
@@ -42,8 +47,7 @@ final class TenantScope implements Scope, ExtendsBuilder
     {
         $ctx = $model->getContext();
 
-        $bypass = $ctx?->getRequestState('tenancy.bypass');
-        if ($bypass !== null) {
+        if ($ctx !== null && TenantContext::bypassActiveIn($ctx)) {
             // A bypass mode (e.g. 'forAnyTenant') is active — no tenant predicate.
             return;
         }
@@ -77,6 +81,13 @@ final class TenantScope implements Scope, ExtendsBuilder
     public function extend(Builder $builder): void
     {
         $remove = function (Builder $builder): Builder {
+            $ctx = $builder->getModel()->getContext();
+            if ($ctx !== null && TenantContext::pinnedByIn($ctx) !== null) {
+                throw new TenantContextRequiredException(
+                    'This request is pinned to its tenant; it cannot query across tenants.'
+                );
+            }
+
             return $builder->withoutGlobalScope(static::class);
         };
 

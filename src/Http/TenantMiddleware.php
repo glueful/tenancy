@@ -31,6 +31,12 @@ use Symfony\Component\HttpFoundation\Request;
  *   - ALWAYS clears the request-scoped tenancy state afterwards (the `finally`), so state
  *     never leaks into a later handler/request even on the success path.
  *
+ * A request PINNED at authentication (a tenant-bound API key) is the exception: neither the
+ * soft-path clear nor the `finally` removes its tenant or pin marker (only the request-boundary
+ * release does), and a selector naming another tenant is a 403
+ * {@see \Glueful\Bindings\Exceptions\BindingConflictException} on every route kind — the
+ * middleware lets it propagate to the exception handler instead of clearing and continuing.
+ *
  * Tenancy must run AFTER authentication, because the pipeline reads `auth.user.uuid` from
  * the request to decide membership — register `tenant` after the `auth` middleware.
  *
@@ -95,13 +101,13 @@ final class TenantMiddleware implements RouteMiddleware, TenantRequestMiddleware
             return $next($request);
         } catch (TenantNotFoundException) {
             if ($soft) {
-                (new TenantContext($this->context))->clear();
+                (new TenantContext($this->context))->clearUnlessPinned();
                 return $next($request);
             }
             return Response::error('Tenant not found', Response::HTTP_NOT_FOUND);
         } catch (TenantAccessDeniedException) {
             if ($soft) {
-                (new TenantContext($this->context))->clear();
+                (new TenantContext($this->context))->clearUnlessPinned();
                 return $next($request);
             }
             if ((bool) config($this->context, 'tenancy.enforcement.hide_existence', false) === true) {
@@ -111,10 +117,16 @@ final class TenantMiddleware implements RouteMiddleware, TenantRequestMiddleware
 
             return Response::error('Access to this tenant is denied', Response::HTTP_FORBIDDEN);
         } finally {
-            // Win or lose, never leak tenancy request-state past this request.
-            (new TenantContext($this->context))->clear();
+            // Win or lose, never leak tenancy request-state past this request. A pinned request
+            // keeps its tenant, marker and CurrentContext pointer until the request-boundary
+            // release, so code after this middleware still runs confined to the pinned tenant.
+            $tc = new TenantContext($this->context);
+            $pinned = $tc->isPinned();
+            $tc->clearUnlessPinned();
             $this->context->setRequestState('tenancy.user_uuid', null);
-            CurrentContext::clear();
+            if (!$pinned) {
+                CurrentContext::clear();
+            }
         }
     }
 }

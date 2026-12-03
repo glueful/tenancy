@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Extensions\Tenancy\ORM\Concerns;
 
 use Glueful\Database\ORM\Model;
+use Glueful\Extensions\Tenancy\Context\TenantContext;
 use Glueful\Extensions\Tenancy\Exceptions\MissingTenantContextException;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 use Glueful\Extensions\Tenancy\ORM\Scopes\TenantScope;
@@ -113,10 +114,13 @@ trait BelongsToTenant
     }
 
     /**
-     * Whether a bypass mode is active in the model's context.
+     * Whether a bypass mode is active in the model's context (never in a request pinned to its
+     * tenant by a tenant-bound API key).
      */
     private static function tenantBypassed(Model $model): bool
     {
-        return $model->getContext()?->getRequestState('tenancy.bypass') !== null;
+        $context = $model->getContext();
+
+        return $context !== null && TenantContext::bypassActiveIn($context);
     }
 }

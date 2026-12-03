@@ -53,7 +53,8 @@ final class TenantQueryGuard implements QueryInterceptorInterface
         }
 
         // Explicit bypass (runAsSystem / runAsTenant / forAnyTenant): privileged, no enforcement.
-        if ($ctx->getRequestState('tenancy.bypass') !== null) {
+        // Never honored in a request pinned to its tenant (a tenant-bound API key).
+        if (TenantContext::bypassActiveIn($ctx)) {
             return;
         }
 

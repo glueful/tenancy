@@ -18,6 +18,8 @@ use Glueful\Extensions\Tenancy\Bridge\ContractEnforcementProbe;
 use Glueful\Extensions\Tenancy\Bridge\ContractTenantResolutionProbe;
 use Glueful\Extensions\Tenancy\Bridge\ContractTenantResolver;
 use Glueful\Extensions\Tenancy\Context\CurrentContext;
+use Glueful\Extensions\Tenancy\Context\TenantContext;
+use Glueful\Extensions\Tenancy\Enforcement\EnforcementState;
 use Glueful\Extensions\Tenancy\Http\TenantMiddleware;
 use Glueful\Extensions\Tenancy\Models\Tenant;
 use Glueful\Extensions\Tenancy\Query\TenantInsertStamper;
@@ -44,6 +46,12 @@ final class TenancyServiceProvider extends \Glueful\Extensions\ServiceProvider
     public static function services(): array
     {
         return [
+            // "Is enforcement active?" — marked by boot() once the hooks registered without
+            // error. The tenant binding provider (control plane) reads it for isEnforcing().
+            EnforcementState::class => [
+                'class' => EnforcementState::class,
+                'shared' => true,
+            ],
             TenantMiddleware::class => [
                 'class' => TenantMiddleware::class,
                 'shared' => true,
@@ -113,11 +121,32 @@ final class TenancyServiceProvider extends \Glueful\Extensions\ServiceProvider
             self::registerTableHook();
             QueryExecutor::addQueryInterceptor(new TenantQueryGuard());
             Connection::addInsertHook(TenantInsertStamper::hook());
+            self::markEnforcementActive($context);
         } catch (\Throwable $e) {
             error_log('[Tenancy] Failed to register tenant enforcement: ' . $e->getMessage());
             if ($context->getEnvironment() !== 'production') {
                 throw $e;
             }
+        }
+    }
+
+    /**
+     * Record that enforcement is active (see {@see EnforcementState}). Only reached once every
+     * hook registered without throwing; a boot that failed (and was swallowed in production)
+     * leaves enforcement inactive, so tenant-bound API keys and webhooks are refused.
+     */
+    private static function markEnforcementActive(ApplicationContext $context): void
+    {
+        if (!$context->hasContainer()) {
+            return;
+        }
+        $container = $context->getContainer();
+        if (!$container->has(EnforcementState::class)) {
+            return;
+        }
+        $state = $container->get(EnforcementState::class);
+        if ($state instanceof EnforcementState) {
+            $state->markActive();
         }
     }
 
@@ -153,8 +182,9 @@ final class TenancyServiceProvider extends \Glueful\Extensions\ServiceProvider
                 return;
             }
 
-            // Explicit bypass (runAsSystem / runAsTenant / forAnyTenant): no predicate.
-            if ($ctx->getRequestState('tenancy.bypass') !== null) {
+            // Explicit bypass (runAsSystem / runAsTenant / forAnyTenant): no predicate. Never
+            // honored in a request pinned to its tenant (a tenant-bound API key).
+            if (TenantContext::bypassActiveIn($ctx)) {
                 return;
             }
 
