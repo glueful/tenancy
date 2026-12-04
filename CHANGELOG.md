@@ -6,6 +6,23 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-04
+
+### Changed
+- **`Tenancy::runAsSystem()` runs as the pinned tenant in a pinned request** instead of throwing
+  `TenantContextRequiredException`. Under a tenant-bound API key, the work runs scoped to that
+  tenant with no bypass: reads see only its rows and writes are stamped with it. This only
+  narrows what the code can see, so other tenants stay out of reach, while code that reads "as
+  system" on the tenant's behalf keeps working (for example the subscriptions entitlement
+  resolvers, which read as system through `TenantContextRunner::runAsSystem()`). Outside a
+  pinned request nothing changes. `forAnyTenant()`, `withoutTenantScope()` and
+  `ForEachTenant::run()` still throw in a pinned request.
+
+### Upgrade notes
+- Code that called `runAsSystem()` in a pinned request and relied on the exception now gets a
+  result scoped to the pinned tenant. Code that needs every tenant's rows must not run in a
+  pinned request; use `forAnyTenant()` if you need it to fail there.
+
 ## [2.4.0] - 2026-12-03
 
 ### Added
