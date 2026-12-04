@@ -124,10 +124,32 @@ final class PinnedRequestTest extends TenancyTestCase
         Tenancy::forAnyTenant(static fn() => null, true, new StubTenantAccess(true));
     }
 
-    public function test_tenancy_run_as_system_throws_in_a_pinned_request(): void
+    public function test_tenancy_run_as_system_runs_as_the_pinned_tenant(): void
+    {
+        $seen = Tenancy::runAsSystem(fn() => [
+            $this->tc()->currentTenantUuid(),
+            $this->tc()->bypassMode(),
+            array_column(Project::query($this->appContext())->get()->toArray(), 'tenant_uuid'),
+        ]);
+
+        self::assertSame([$this->a->uuid, null, [$this->a->uuid]], $seen);
+        $this->assertStillPinnedToA();
+    }
+
+    public function test_run_as_system_through_the_contract_runner_stays_on_the_pinned_tenant(): void
+    {
+        $runner = new ContractTenantRunner($this->appContext());
+
+        $count = $runner->runAsSystem(fn() => count(Project::query($this->appContext())->get()));
+
+        self::assertSame(1, $count, 'only the pinned tenant\'s row is visible');
+        $this->assertStillPinnedToA();
+    }
+
+    public function test_run_as_system_in_a_pinned_request_cannot_be_widened_from_inside(): void
     {
         $this->expectException(TenantContextRequiredException::class);
-        Tenancy::runAsSystem(static fn() => null);
+        Tenancy::runAsSystem(static fn() => Tenancy::forAnyTenant(static fn() => null, false));
     }
 
     public function test_run_as_tenant_is_allowed_for_the_pinned_tenant_only(): void
