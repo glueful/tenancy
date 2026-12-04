@@ -29,8 +29,9 @@ use Glueful\Extensions\Tenancy\Query\TenantTableRegistry;
  * / job harness — otherwise these throw a clear {@see \RuntimeException}.
  *
  * In a request PINNED to its tenant (a tenant-bound API key, see
- * {@see TenantContext::isPinned()}) nothing here may leave that tenant: `runAsSystem()` and
- * `forAnyTenant()` throw {@see TenantContextRequiredException} (even for a bypass-holding user),
+ * {@see TenantContext::isPinned()}) nothing here may leave that tenant: `runAsSystem()` runs
+ * $fn as the pinned tenant instead (scoped, no bypass — it only narrows what $fn sees),
+ * `forAnyTenant()` throws {@see TenantContextRequiredException} (even for a bypass-holding user),
  * and `runAsTenant()` is allowed only for the pinned tenant itself (a harmless no-op switch) —
  * any other tenant throws.
  */
@@ -70,11 +71,24 @@ final class Tenancy
      * Run $fn with NO tenant and enforcement suspended (bypass mode 'system'). For trusted
      * system work — migrations, schedulers, cross-tenant maintenance — that must not be
      * tenant-scoped. Restores the prior tenant + bypass in a finally.
+     *
+     * In a request pinned to its tenant, $fn runs AS the pinned tenant instead: scoped reads,
+     * stamped writes, no bypass. That only narrows what $fn can see, so another tenant stays out
+     * of reach, while code that reads "as system" on the pinned tenant's behalf (an entitlement
+     * lookup for that tenant, say) keeps working. Pinned without a tenant, $fn runs with no
+     * tenant and no bypass, which fails closed.
      */
     public static function runAsSystem(callable $fn): mixed
     {
         $ctx = self::requireContext();
-        self::refuseWhenPinned($ctx, 'This request is pinned to its tenant; it cannot run as system.');
+        if (TenantContext::pinnedByIn($ctx) !== null) {
+            return self::withState(
+                $ctx,
+                tenant: (new TenantContext($ctx))->currentTenant(),
+                bypass: null,
+                fn: $fn,
+            );
+        }
 
         return self::withState(
             $ctx,

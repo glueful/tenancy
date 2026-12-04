@@ -332,7 +332,7 @@ Tenancy::forAnyTenant(function () {
 | Method | When to use |
 | --- | --- |
 | `runAsTenant(Tenant\|string $tenant, callable $fn)` | act as one specific tenant |
-| `runAsSystem(callable $fn)` | trusted system / no-tenant maintenance |
+| `runAsSystem(callable $fn)` | trusted system / no-tenant maintenance (in a pinned request: runs as the pinned tenant) |
 | `forAnyTenant(callable $fn, bool $requirePermission = true, ?TenantAccess $access = null)` | cross-tenant read |
 | `registerTable(string $table)` | register a table as tenant-owned (delegates to the registry) |
 
@@ -437,9 +437,10 @@ provider registers under the `bindings.providers` tag.
   the same tenant or be absent. A failed tenant or membership check gives the same 401 as an
   invalid key. A selector that names another tenant gives a 403 "Conflicting tenant selectors".
 - **The request is pinned** (`tenancy.pinned_by = api_key`). It never enters bypass mode, so
-  `Tenancy::forAnyTenant()`, `Tenancy::runAsSystem()`, `withoutTenantScope()` and
-  `ForEachTenant::run()` throw `TenantContextRequiredException`. `Tenancy::runAsTenant()` is
-  allowed for the pinned tenant only. The pin holds on every route kind: routes with no tenant
+  `Tenancy::forAnyTenant()`, `withoutTenantScope()` and `ForEachTenant::run()` throw
+  `TenantContextRequiredException`. `Tenancy::runAsSystem()` runs its work as the pinned tenant
+  instead (scoped reads, stamped writes, no bypass), which only narrows what it sees.
+  `Tenancy::runAsTenant()` is allowed for the pinned tenant only. The pin holds on every route kind: routes with no tenant
   middleware, `soft`, `optional`/central routes, and profiles with `require_membership: false`.
   The `tenant` middleware's own clear leaves it in place. Tenancy releases it at the start and
   end of every request through `RequestLifecycle`.
