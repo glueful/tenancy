@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-06
+
 ### Fixed
 - **A tenant-bound key or webhook subscription can no longer be created for an unknown or
   inactive tenant.** `TenantCredentials` checked the tenant, but the framework's own
