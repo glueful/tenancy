@@ -212,6 +212,33 @@ final class BoundCredentialsEndToEndTest extends TestCase
         $this->credentials()->subscribeWebhook($this->context, $this->a->uuid, 'https://a.example/hook', 'order.*');
     }
 
+    public function test_a_raw_binding_to_an_unknown_or_inactive_tenant_cannot_be_created(): void
+    {
+        // The framework's own routes call Webhook::subscribe() / ApiKeyService::create() with the
+        // binding straight from the request body, skipping TenantCredentials' checks.
+        $sub = Webhook::subscribe('order.*', 'https://a.example/hook', [], new Binding('tenant', $this->a->uuid));
+        self::assertSame($this->a->uuid, $sub->getBinding()?->id);
+
+        $this->db()->table('tenants')->where('uuid', $this->b->uuid)->update(['status' => 'suspended']);
+        foreach (['nope00000000', $this->b->uuid] as $id) {
+            try {
+                Webhook::subscribe('order.*', 'https://x.example/hook', [], new Binding('tenant', $id));
+                self::fail("a subscription bound to {$id} must be refused");
+            } catch (BindingRefusedException) {
+            }
+            try {
+                ApiKeyService::create($this->context, [
+                    'user_uuid' => self::MEMBER,
+                    'name' => 'raw',
+                    'binding' => new Binding('tenant', $id),
+                ]);
+                self::fail("a key bound to {$id} must be refused");
+            } catch (BindingRefusedException) {
+            }
+        }
+        self::assertSame(1, (int) $this->db()->table('webhook_subscriptions')->count());
+    }
+
     public function test_rotating_a_tenant_bound_key_keeps_its_tenant(): void
     {
         $key = $this->credentials()->issueApiKey($this->context, $this->a->uuid, self::MEMBER, 'k')['key'];

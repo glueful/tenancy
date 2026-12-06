@@ -6,6 +6,19 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+- **A tenant-bound key or webhook subscription can no longer be created for an unknown or
+  inactive tenant.** `TenantCredentials` checked the tenant, but the framework's own
+  `/webhooks/subscriptions` route, `apikey:create` and direct calls to `Webhook::subscribe()` /
+  `ApiKeyService::create()` take the binding as given and only asked whether the `tenant` type
+  was being enforced. `TenancyBindingProvider` now implements the framework's
+  `ValidatesBindingTargets`: `accepts()` admits only an existing, active tenant, and the
+  framework refuses anything else with `BindingRefusedException` (a `422` on the webhook route).
+  `enforce()` shares the same tenant lookup.
+
+### Changed
+- Requires `glueful/framework ^1.106.0` (was `^1.97.0`), which adds `ValidatesBindingTargets`.
+
 ## [2.5.0] - 2026-12-04
 
 ### Changed
