@@ -153,6 +153,21 @@ final class TenancyBindingProviderTest extends TenancyTestCase
         self::assertTrue($tc->isPinned());
     }
 
+    // ── accepts(): who may own a new bound key or subscription ──
+
+    public function test_accepts_only_an_existing_active_tenant(): void
+    {
+        $provider = new TenancyBindingProvider();
+        $ctx = $this->appContext();
+
+        self::assertTrue($provider->accepts($ctx, $this->bindingFor($this->a)));
+        self::assertFalse($provider->accepts($ctx, new Binding('tenant', 'nope00000000')), 'unknown');
+        self::assertFalse($provider->accepts($ctx, new Binding('seller', $this->a->uuid)), 'another type');
+
+        $this->connection()->table('tenants')->where('uuid', $this->a->uuid)->update(['status' => 'suspended']);
+        self::assertFalse($provider->accepts($ctx, $this->bindingFor($this->a)), 'inactive');
+    }
+
     // ── enforce(): refusals and conflicts, nothing written ──
 
     public function test_an_unknown_tenant_is_refused(): void

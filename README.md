@@ -107,7 +107,7 @@ the config allow-list as a safe default. Membership assignment and role changes 
 transaction while holding canonical per-tenant role advisory locks; concurrent conflicts surface as
 `MembershipRoleConflictException` rather than proceeding with an unprotected role.
 
-**Framework requirement:** `glueful/framework ^1.95.0` (for its `RowLock` locking-read clause). The extension also relies on the chainable
+**Framework requirement:** `glueful/framework ^1.106.0` (for `ValidatesBindingTargets`; `^1.95.0` added its `RowLock` locking-read clause). The extension also relies on the chainable
 `Connection::addTableHook()` / `QueryExecutor::addQueryInterceptor()` seams (so tenancy hooks compose
 with host interceptors instead of replacing them) and the `Connection::class` container binding. Earlier
 framework versions are not supported.
@@ -451,6 +451,12 @@ provider registers under the `bindings.providers` tag.
 - **Enforcement readiness.** Bindings work only once `TenancyServiceProvider` has booted its
   enforcement hooks. Without it, every tenant-bound key is refused, and no tenant-bound key or
   subscription can be created.
+- **Only an active tenant can own a new key or subscription.** `TenancyBindingProvider` implements
+  the framework's `ValidatesBindingTargets` (since 2.6.0, framework `^1.106.0`), so creating a
+  tenant-bound key or subscription for an unknown or inactive tenant throws
+  `BindingRefusedException` whoever creates it: `TenantCredentials`, the framework's
+  `/webhooks/subscriptions` route (a `422`), `apikey:create`, or your own code calling
+  `Webhook::subscribe()` / `ApiKeyService::create()` directly.
 
 Issue them with `TenantCredentials` (a tenant-owned service, registered by the control plane). Put
 your own authorization in front of it, for example a business-owner role:

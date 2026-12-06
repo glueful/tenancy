@@ -7,6 +7,7 @@ namespace Glueful\Extensions\Tenancy\Bindings;
 use Glueful\Auth\UserIdentity;
 use Glueful\Bindings\Binding;
 use Glueful\Bindings\Contracts\BindingProvider;
+use Glueful\Bindings\Contracts\ValidatesBindingTargets;
 use Glueful\Bindings\Exceptions\BindingConflictException;
 use Glueful\Bindings\Exceptions\BindingRefusedException;
 use Glueful\Bootstrap\ApplicationContext;
@@ -39,8 +40,11 @@ use Symfony\Component\HttpFoundation\Request;
  *
  * The pin then overrides every looser path (no bypass, no tenant switch, the `tenant` middleware
  * keeps it) until {@see release()} at the request boundary.
+ *
+ * {@see accepts()} gates CREATING a tenant-bound key or subscription (framework >= 1.106): only an
+ * existing, active tenant may own one, whichever route, command or caller creates it.
  */
-final class TenancyBindingProvider implements BindingProvider
+final class TenancyBindingProvider implements BindingProvider, ValidatesBindingTargets
 {
     public const TYPE = 'tenant';
     public const PINNED_BY_API_KEY = 'api_key';
@@ -74,6 +78,20 @@ final class TenancyBindingProvider implements BindingProvider
     }
 
     /**
+     * Only an existing, active tenant may own a new bound key or subscription. The framework asks
+     * this when one is created ({@see \Glueful\Bindings\BindingRegistry::accepts()}); enforce()
+     * checks the same thing again on every request the key makes.
+     */
+    public function accepts(ApplicationContext $context, Binding $binding): bool
+    {
+        if ($binding->type !== self::TYPE) {
+            return false;
+        }
+
+        return $this->activeTenant($context, $binding->id) !== null;
+    }
+
+    /**
      * @throws BindingRefusedException  unknown/inactive tenant, or the user may not act in it
      * @throws BindingConflictException a selector on the request names a different tenant
      */
@@ -88,8 +106,8 @@ final class TenancyBindingProvider implements BindingProvider
         }
 
         // 1. The tenant exists and is active.
-        $tenant = Tenant::query($context)->where('uuid', $binding->id)->first();
-        if (!$tenant instanceof Tenant || !$tenant->isActive()) {
+        $tenant = $this->activeTenant($context, $binding->id);
+        if ($tenant === null) {
             throw new BindingRefusedException('The bound tenant is unknown or inactive');
         }
 
@@ -144,6 +162,13 @@ final class TenancyBindingProvider implements BindingProvider
         $lifecycle->onEndRequest(function (ApplicationContext $context): void {
             $this->release($context);
         });
+    }
+
+    private function activeTenant(ApplicationContext $context, string $uuid): ?Tenant
+    {
+        $tenant = Tenant::query($context)->where('uuid', $uuid)->first();
+
+        return $tenant instanceof Tenant && $tenant->isActive() ? $tenant : null;
     }
 
     private function isActiveMember(ApplicationContext $context, string $tenantUuid, string $userUuid): bool
